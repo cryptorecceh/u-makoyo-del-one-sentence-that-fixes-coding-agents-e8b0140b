@@ -11,19 +11,17 @@ output that failed before the fix and passed after it, or the work is
 not done. No output, no done. A fix with no before-and-after output
 behind it is a claim, however confident it sounds.
 
-Pure Python standard library, deterministic, no network, no randomness,
-no clock: every run writes byte-identical output.
+Standard library only; deterministic; no network, no randomness, no
+clock, so repeated runs produce identical bytes.
 
-Usage:
-    python3 main.py [--check] [--out-dir DIR]
-
-    --check    check the line against the competition gate and print its
-               size instead of writing a file.
-    --out-dir  directory that receives ``entry.txt``. Defaults to the
-               ``MAKEFUN_OUTPUT_DIR`` environment variable, else ``/output``
-               when it exists, else ``./output``.
+Run ``python3 main.py`` to write the line, or add ``--check`` to only
+validate it and print its size. ``--out-dir DIR`` picks where the file
+lands; without it the program looks at ``MAKEFUN_OUTPUT_DIR``, then at
+``/output`` when that directory exists, and otherwise writes to
+``./output`` next to where it was launched from.
 """
 
+# Standard library only: filesystem paths and the interpreter interface.
 import os
 import sys
 
@@ -41,6 +39,15 @@ SENTENCE = (
 MAX_LEN = 200
 
 
+def _utf8_ok(text):
+    """True when *text* encodes as UTF-8; False for surrogates and the like."""
+    try:
+        text.encode("utf-8")
+    except (UnicodeEncodeError, AttributeError, TypeError):
+        return False
+    return True
+
+
 def gate_problems(text):
     """List every way *text* breaks the competition gate ([] means it passes)."""
     if not isinstance(text, str):
@@ -55,45 +62,38 @@ def gate_problems(text):
     if len(text) > MAX_LEN:
         found.append("entry is %d characters, over the %d limit"
                      % (len(text), MAX_LEN))
-    try:
-        text.encode("utf-8")
-    except UnicodeEncodeError:
+    if not _utf8_ok(text):
         found.append("entry is not valid UTF-8 text")
     return found
 
 
 def describe(text):
-    """Counts about the entry line, for --check output."""
-    return {
-        "characters": len(text),
-        "bytes": len(text.encode("utf-8")),
-        "words": len(text.split()),
-        "lines": text.count("\n") + 1,
-    }
+    """Counts about the entry line, for --check output: chars, bytes, words."""
+    raw = text.encode("utf-8")
+    return (len(text), len(raw), len(text.split()))
 
 
-def pick_out_dir(flag):
-    """Resolve the output directory: flag, then env, then /output, else ./output."""
-    if flag:
-        return flag
-    env_dir = os.environ.get("MAKEFUN_OUTPUT_DIR")
-    if env_dir:
-        return env_dir
-    if os.path.isdir("/output"):
-        return "/output"
+def output_dir(flag):
+    """Work out where entry.txt goes: flag wins, then env, then /output, else ./output."""
+    for candidate in (flag, os.environ.get("MAKEFUN_OUTPUT_DIR"), "/output"):
+        if not candidate:
+            continue
+        if candidate == "/output" and not os.path.isdir(candidate):
+            continue
+        return candidate
     return os.path.join(os.getcwd(), "output")
 
 
-def emit(out_dir):
+def write_line(out_dir):
     """Write the entry line to ``entry.txt`` inside *out_dir*; return its path.
 
     A path that exists as a plain file is refused instead of failing
     silently or overwriting something that is not a directory.
     """
-    if os.path.exists(out_dir) and not os.path.isdir(out_dir):
+    if os.path.isfile(out_dir):
         raise ValueError("output path %r is a file, not a directory" % out_dir)
-    os.makedirs(out_dir, exist_ok=True)
     path = os.path.join(out_dir, "entry.txt")
+    os.makedirs(out_dir, exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(SENTENCE + "\n")
     return path
@@ -147,12 +147,12 @@ def main(argv=None):
             print("INVALID: " + item, file=sys.stderr)
         return 1
     if check:
-        info = describe(SENTENCE)
-        print("CHECK OK: %(characters)d characters, %(bytes)d bytes, "
-              "%(words)d words, %(lines)d line" % info)
+        chars, nbytes, words = describe(SENTENCE)
+        print("CHECK OK: %d characters, %d bytes, %d words, 1 line"
+              % (chars, nbytes, words))
         print("LINE: " + SENTENCE)
         return 0
-    path = emit(pick_out_dir(out_dir))
+    path = write_line(output_dir(out_dir))
     bad = confirm(path)
     if bad:
         for item in bad:
@@ -164,4 +164,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())
